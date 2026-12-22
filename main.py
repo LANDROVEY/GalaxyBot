@@ -56,7 +56,6 @@ class TicketLaunchView(discord.ui.View):
             guild.default_role: discord.PermissionOverwrite(read_messages=False),
             user: discord.PermissionOverwrite(read_messages=True, send_messages=True),
         }
-        # Add staff role if it exists
         staff_role = guild.get_role(CLIENT_ROLE_ID)
         if staff_role:
             overwrites[staff_role] = discord.PermissionOverwrite(read_messages=True, send_messages=True)
@@ -71,4 +70,25 @@ class TicketLaunchView(discord.ui.View):
         
         welcome_embed = discord.Embed(
             title="Galaxy Support Center", 
-            description
+            description=f"Welcome {user.mention}! Please describe your issue in detail, and a member of our staff will assist you shortly.", 
+            color=discord.Color.from_rgb(255, 215, 0) # Gold
+        )
+        await channel.send(embed=welcome_embed, view=TicketCloseView())
+
+# --- COMMANDS ---
+
+@bot.command()
+@commands.has_permissions(administrator=True)
+async def setup_tickets(ctx):
+    embed = discord.Embed(
+        title="Galaxy Support Tickets", 
+        description="Need help? Click the button below to open a private support ticket with our team!", 
+        color=discord.Color.from_rgb(255, 215, 0) # Gold
+    )
+    await ctx.send(embed=embed, view=TicketLaunchView())
+
+class JeffView(discord.ui.View):
+    def __init__(self):
+        super().__init__(timeout=None)
+
+    @discord.ui.
