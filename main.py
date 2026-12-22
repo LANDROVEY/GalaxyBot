@@ -17,7 +17,7 @@ def keep_alive():
 # ---------------------------
 
 TOKEN = os.getenv('DISCORD_TOKEN')
-CLIENT_ROLE_ID = int(os.getenv('CLIENT_ROLE_ID'))
+CLIENT_ROLE_ID = int(os.getenv('CLIENT_ROLE_ID')) 
 
 intents = discord.Intents.default()
 intents.members = True 
@@ -25,56 +25,62 @@ intents.message_content = True
 
 bot = commands.Bot(command_prefix="!", intents=intents)
 
-# This class handles the two buttons
-class JeffInteractionView(discord.ui.View):
+# --- TICKET SYSTEM LOGIC ---
+class TicketCloseView(discord.ui.View):
     def __init__(self):
         super().__init__(timeout=None)
 
-    @discord.ui.button(label="JOIN US", style=discord.ButtonStyle.success, custom_id="join_us")
-    async def join_button(self, interaction: discord.Interaction, button: discord.ui.Button):
-        role = interaction.guild.get_role(CLIENT_ROLE_ID)
-        if role:
-            await interaction.user.add_roles(role)
-            await interaction.response.send_message(f"✅ {interaction.user.mention}, you have joined the Galaxy service!", ephemeral=True)
-        else:
-            await interaction.response.send_message("❌ Error: Role ID not found. Please contact admin.", ephemeral=True)
+    @discord.ui.button(label="Close Ticket", style=discord.ButtonStyle.danger, custom_id="close_ticket")
+    async def close_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        embed = discord.Embed(
+            title="Ticket Closed", 
+            description="Your support ticket has been closed. Thank you for choosing Galaxy!", 
+            color=discord.Color.from_rgb(255, 215, 0) # Gold
+        )
+        await interaction.response.send_message(embed=embed)
+        await interaction.channel.delete()
 
-    @discord.ui.button(label="LEAVE", style=discord.ButtonStyle.danger, custom_id="leave_us")
-    async def leave_button(self, interaction: discord.Interaction, button: discord.ui.Button):
-        try:
-            await interaction.user.kick(reason="User clicked LEAVE on Jeff Bot")
-        except Exception as e:
-            await interaction.response.send_message(f"⚠️ Could not kick you. Bot might lack permissions or your role is higher than the bot's.", ephemeral=True)
+class TicketLaunchView(discord.ui.View):
+    def __init__(self):
+        super().__init__(timeout=None)
 
-@bot.event
-async def on_ready():
-    print(f'Logged in as {bot.user.name}')
+    @discord.ui.button(label="📩 Open Ticket", style=discord.ButtonStyle.primary, custom_id="open_ticket")
+    async def open_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        guild = interaction.guild
+        user = interaction.user
+        
+        overwrites = {
+            guild.default_role: discord.PermissionOverwrite(read_messages=False),
+            user: discord.PermissionOverwrite(read_messages=True, send_messages=True),
+            guild.get_role(CLIENT_ROLE_ID): discord.PermissionOverwrite(read_messages=True, send_messages=True)
+        }
+        
+        channel = await guild.create_text_channel(
+            name=f"ticket-{user.name}", 
+            overwrites=overwrites,
+            topic=f"Ticket for {user.name}"
+        )
+        
+        await interaction.response.send_message(f"Ticket created! <# {channel.id}>", ephemeral=True)
+        
+        welcome_embed = discord.Embed(
+            title="Galaxy Support Center", 
+            description=f"Welcome {user.mention}! Please describe your issue in detail, and a member of our staff will assist you shortly.\n\n**Staff Role:** <@&{CLIENT_ROLE_ID}>", 
+            color=discord.Color.from_rgb(255, 215, 0) # Gold
+        )
+        await channel.send(embed=welcome_embed, view=TicketCloseView())
+
+# --- COMMANDS ---
 
 @bot.command()
 @commands.has_permissions(administrator=True)
-async def jeff(ctx, member: discord.Member):
-    # Note: We no longer give the role immediately here. 
-    # The role is now given ONLY if they click "JOIN US".
-    
-    scam_message = (
-        f"💔 **You just got scammed by Jeff...**\n\n"
-        f"We feel you. Jeff has scammed a LOT of traders lately.\n"
-        f"The worst part? It was 100% preventable.\n\n"
-        f"Every trade done with a Galaxy middleman is protected —\n"
-        f"we hold both sides so scammers like Jeff can't win.\n\n"
-        f"**Join Galaxy's MM Service:**\n"
-        f"✔ Trusted and vouched staff\n"
-        f"✔ 400+ trades completed\n"
-        f"✔ Available 24/7\n\n"
-        f"Don't let Jeff scam you twice. ✦\n\n"
-        f"**{member.mention}, MAKE A CHOICE!** ⚡️"
+async def setup_tickets(ctx):
+    embed = discord.Embed(
+        title="Galaxy Support Tickets", 
+        description="Need help? Click the button below to open a private support ticket with our team!", 
+        color=discord.Color.from_rgb(255, 215, 0) # Gold
     )
-    
-    await ctx.send(scam_message, view=JeffInteractionView())
+    await ctx.send(embed=embed, view=TicketLaunchView())
 
 @bot.command()
-async def ping(ctx):
-    await ctx.send("Pong!")
-
-keep_alive()
-bot.run(TOKEN)
+@commands.has_permissions(administrator=True
