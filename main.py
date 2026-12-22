@@ -37,7 +37,7 @@ async def jeff(ctx, member: discord.Member):
     if role:
         await member.add_roles(role)
         
-        # The exact message you requested
+        # Updated message: Removed specific ID link, added "Go to support" instruction
         scam_message = (
             f"💔 **You just got scammed by Jeff...**\n\n"
             f"We feel you. Jeff has scammed a LOT of traders lately.\n"
@@ -48,12 +48,9 @@ async def jeff(ctx, member: discord.Member):
             f"✔ Trusted and vouched staff\n"
             f"✔ 400+ trades completed\n"
             f"✔ Available 24/7\n\n"
-            f"▸ <#1584197383112228924> — don't let Jeff scam you twice. ✦\n\n"
-            f"**{member.mention}, JOIN US OR GET KICKED!** ⚡️"
+            f"Don't let Jeff scam you twice. ✦\n\n"
+            f"**{member.mention}, TO JOIN GO TO SUPPORT!** ⚡️"
         )
-        
-        # NOTE: Replace <#123456789012345678> in the code below with your actual channel ID
-        # To do this, right-click your 'request-a-middleman' channel and 'Copy ID'
         
         await ctx.send(scam_message)
     else:
