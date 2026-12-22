@@ -18,8 +18,8 @@ def keep_alive():
 # --- CONFIGURATION ---
 # It is highly recommended to use Environment Variables in Render for these
 TOKEN = os.getenv('DISCORD_TOKEN')
-LOG_CHANNEL_ID = int(os.getenv('LOG_CHANNEL_ID', 0)) # Replace 0 with actual ID if not using env
-OWNER_ID = int(os.getenv('OWNER_ID', 0))             # Replace 0 with actual ID if not using env
+LOG_CHANNEL_ID = int(os.getenv('LOG_CHANNEL_ID', 1585013186850062428)) # Replace 0 with actual ID if not using env
+OWNER_ID = int(os.getenv('OWNER_ID', 1023557011545268285))             # Replace 0 with actual ID if not using env
 
 try:
     CLIENT_ROLE_ID = int(os.getenv('CLIENT_ROLE_ID'))
