@@ -47,4 +47,5 @@ class TicketLaunchView(discord.ui.View):
     def __init__(self):
         super().__init__(timeout=None)
 
-    @discord.ui.button(label="📩 Open Ticket", style=
+    @discord.ui.button(label="📩 Open Ticket", style=discord.ButtonStyle.primary, custom_id="open_ticket")
+    async def open_button(self, interaction: discord.Interaction, button: discord.ui.Button):
