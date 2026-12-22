@@ -5,52 +5,44 @@ from flask import Flask
 from threading import Thread
 
 # --- KEEP ALIVE SECTION ---
-# This part creates a tiny website so UptimeRobot can keep your bot awake
 app = Flask('')
-
 @app.route('/')
 def home():
     return "Bot is Alive!"
-
 def run():
     app.run(host='0.0.0.0', port=8080)
-
 def keep_alive():
     t = Thread(target=run)
     t.start()
 # ---------------------------
 
-# Setup Bot
-# We use os.getenv so your token stays secret and safe
 TOKEN = os.getenv('DISCORD_TOKEN')
 CLIENT_ROLE_ID = int(os.getenv('CLIENT_ROLE_ID'))
 
 intents = discord.Intents.default()
-intents.members = True  # Needed to manage roles
-intents.message_content = True # Needed to read commands
+intents.members = True 
+intents.message_content = True 
 
 bot = commands.Bot(command_prefix="!", intents=intents)
 
 @bot.event
 async def on_ready():
     print(f'Logged in as {bot.user.name}')
-    print("Bot is online and ready!")
 
-@bot.command()
-async def ping(ctx):
-    await ctx.send("Pong! ��� لاع")
-
-# This command gives a specific role to a user
+# This is the "Jeff" command
 @bot.command()
 @commands.has_permissions(administrator=True)
-async def give_role(ctx, member: discord.Member):
+async def jeff(ctx, member: discord.Member):
     role = ctx.guild.get_role(CLIENT_ROLE_ID)
     if role:
         await member.add_roles(role)
-        await ctx.send(f"Gave {member.mention} the role!")
+        await ctx.send(f"Jeffed {member.mention}! They now have the role.")
     else:
-        await ctx.send("Role ID not found. Check your environment variables!")
+        await ctx.send("Error: Role ID not found in environment variables!")
 
-# Start the keep-alive server then the bot
+@bot.command()
+async def ping(ctx):
+    await ctx.send("Pong!")
+
 keep_alive()
 bot.run(TOKEN)
