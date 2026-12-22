@@ -2,6 +2,7 @@
 import os
 import asyncio
 import threading
+import re
 
 import discord
 from discord.ext import commands
@@ -55,6 +56,7 @@ intents.message_content = True
 bot = commands.Bot(command_prefix="!", intents=intents)
 
 active_claims = {}
+views_registered = False
 
 # ==========================================
 # HELPERS
@@ -78,6 +80,7 @@ def get_ticket_creator(channel):
 
     for part in channel.topic.split("|"):
         part = part.strip()
+
         if part.startswith("creator="):
             try:
                 return int(part.split("=", 1)[1])
@@ -127,6 +130,114 @@ def ticket_staff_overwrites(guild):
     return overwrites
 
 
+async def find_member(guild, value):
+    value = value.strip()
+
+    match = re.fullmatch(r"<@!?(\d+)>", value)
+
+    if match:
+        user_id = int(match.group(1))
+    elif value.isdigit():
+        user_id = int(value)
+    else:
+        user_id = None
+
+    if user_id:
+        member = guild.get_member(user_id)
+
+        if member:
+            return member
+
+        try:
+            return await guild.fetch_member(user_id)
+        except (discord.NotFound, discord.HTTPException):
+            return None
+
+    for member in guild.members:
+        if (
+            member.name.lower() == value.lower()
+            or member.display_name.lower() == value.lower()
+            or str(member) == value
+        ):
+            return member
+
+    return None
+
+
+# ==========================================
+# PREMIUM TICKET NOTIFIER
+# ==========================================
+
+def create_ticket_embed(
+    ticket_type,
+    creator,
+    other_member=None,
+    giving=None,
+    receiving=None,
+    seconds=None,
+    claimed_by=None
+):
+
+    embed = discord.Embed(
+        title="🌌 GALAXY",
+        description=(
+            "✦ **MIDDLEMAN SERVICES**\n"
+            "A new trade request has been created."
+            if ticket_type == "Middleman"
+            else
+            "✦ **SUPPORT CENTER**\n"
+            "A new support request has been created."
+        ),
+        color=discord.Color.from_rgb(88, 101, 242)
+    )
+
+    embed.add_field(
+        name="👥 TRADE PARTICIPANTS" if other_member else "👤 TICKET CREATOR",
+        value=(
+            f"**Trader 1:** {creator.mention}\n"
+            f"**Trader 2:** {other_member.mention}"
+            if other_member
+            else creator.mention
+        ),
+        inline=False
+    )
+
+    if other_member:
+        embed.add_field(
+            name="📦 WHAT THEY'RE GIVING",
+            value=giving[:1024],
+            inline=False
+        )
+
+        embed.add_field(
+            name="🎁 WHAT THEY'RE RECEIVING",
+            value=receiving[:1024],
+            inline=False
+        )
+
+    if claimed_by:
+        status = f"🔒 Claimed by {claimed_by.mention}"
+    elif seconds is not None:
+        status = (
+            f"🔒 Claiming is locked for **{seconds} seconds**.\n"
+            "The button will unlock automatically."
+        )
+    else:
+        status = "🟢 **Ready for an authorized staff member to claim.**"
+
+    embed.add_field(
+        name="🎫 TICKET STATUS",
+        value=status,
+        inline=False
+    )
+
+    embed.set_footer(
+        text="GALAXY • TRUSTED TRADING SERVICES"
+    )
+
+    return embed
+
+
 # ==========================================
 # TICKET CLAIM BUTTON
 # ==========================================
@@ -170,11 +281,23 @@ class TicketView(discord.ui.View):
         button.disabled = True
         button.label = "Ticket Claimed"
 
+        # Keep all original trade details in the notifier.
+        embed = discord.Embed.from_dict(
+            interaction.message.embeds[0].to_dict()
+        )
+
+        for index, field in enumerate(embed.fields):
+            if field.name == "🎫 TICKET STATUS":
+                embed.set_field_at(
+                    index,
+                    name="🎫 TICKET STATUS",
+                    value=f"🔒 **Claimed by {interaction.user.mention}**",
+                    inline=False
+                )
+                break
+
         await interaction.response.edit_message(
-            content=(
-                f"🎫 **Ticket claimed by {interaction.user.mention}!**\n"
-                "🔒 This ticket is now assigned to this staff member."
-            ),
+            embed=embed,
             view=self
         )
 
@@ -250,28 +373,29 @@ class TicketCloseView(discord.ui.View):
 # TICKET COUNTDOWN
 # ==========================================
 
-async def ticket_countdown(message, channel):
+async def ticket_countdown(
+    message,
+    channel,
+    ticket_type,
+    creator,
+    other_member=None,
+    giving=None,
+    receiving=None
+):
 
     for seconds in range(10, 0, -1):
 
-        embed = discord.Embed(
-            title="🌌 GALAXY TICKET",
-            description=(
-                "Your ticket has been created successfully!\n\n"
-                "Our staff will assist you shortly.\n\n"
-                "🔒 **Claiming is temporarily locked.**\n\n"
-                f"⏳ Claiming unlocks in **{seconds} seconds**."
-            ),
-            color=discord.Color.orange()
-        )
-
-        embed.set_footer(
-            text="GALAXY • Ticket Protection System"
+        embed = create_ticket_embed(
+            ticket_type,
+            creator,
+            other_member,
+            giving,
+            receiving,
+            seconds=seconds
         )
 
         try:
             await message.edit(
-                content=None,
                 embed=embed,
                 view=TicketView(disabled=True)
             )
@@ -280,29 +404,22 @@ async def ticket_countdown(message, channel):
 
         await asyncio.sleep(1)
 
-    embed = discord.Embed(
-        title="🌌 GALAXY TICKET",
-        description=(
-            "Your ticket is ready!\n\n"
-            "Staff members can now claim this ticket.\n\n"
-            "🎫 Click the button below to claim it."
-        ),
-        color=discord.Color.green()
-    )
-
-    embed.set_footer(
-        text="GALAXY • Ticket Protection System"
+    embed = create_ticket_embed(
+        ticket_type,
+        creator,
+        other_member,
+        giving,
+        receiving
     )
 
     try:
         await message.edit(
-            content=None,
             embed=embed,
             view=TicketView(disabled=False)
         )
 
         await channel.send(
-            "🔓 **The 10-second lock has ended. Staff can now claim this ticket!**"
+            "🔓 **Claiming is now unlocked! Staff can claim this ticket.**"
         )
 
     except discord.HTTPException:
@@ -313,9 +430,21 @@ async def ticket_countdown(message, channel):
 # CREATE TICKET
 # ==========================================
 
-async def create_ticket(interaction, ticket_type):
+async def create_ticket(
+    interaction,
+    ticket_type,
+    other_member=None,
+    giving=None,
+    receiving=None
+):
 
     guild = interaction.guild
+
+    if guild is None:
+        return await interaction.response.send_message(
+            "❌ This can only be used inside a server.",
+            ephemeral=True
+        )
 
     category_id = (
         MM_CATEGORY_ID
@@ -352,10 +481,27 @@ async def create_ticket(interaction, ticket_type):
         embed_links=True
     )
 
+    if other_member:
+        overwrites[other_member] = discord.PermissionOverwrite(
+            view_channel=True,
+            send_messages=True,
+            read_message_history=True,
+            attach_files=True,
+            embed_links=True
+        )
+
     prefix = "gms" if ticket_type == "Middleman" else "support"
 
+    channel_name = (
+        f"{prefix}-{interaction.user.name}"
+        .lower()
+        .replace(" ", "-")[:90]
+    )
+
+    await interaction.response.defer(ephemeral=True)
+
     channel = await guild.create_text_channel(
-        name=f"{prefix}-{interaction.user.name}".lower().replace(" ", "-")[:90],
+        name=channel_name,
         category=category,
         overwrites=overwrites,
         topic=(
@@ -364,42 +510,45 @@ async def create_ticket(interaction, ticket_type):
         )
     )
 
-    await interaction.response.send_message(
+    await interaction.followup.send(
         f"✅ Your ticket has been created: {channel.mention}",
         ephemeral=True
     )
 
-    # Send the ticket notification with a disabled claim button.
-    embed = discord.Embed(
-        title=f"🌌 GALAXY {ticket_type.upper()} TICKET",
-        description=(
-            f"Welcome {interaction.user.mention}!\n\n"
-            "Thank you for contacting Galaxy.\n"
-            "Our team will assist you shortly.\n\n"
-            f"**Ticket type:** {ticket_type}\n"
-            "Please explain what you need help with."
-        ),
-        color=discord.Color.blurple()
+    embed = create_ticket_embed(
+        ticket_type,
+        interaction.user,
+        other_member,
+        giving,
+        receiving,
+        seconds=10
     )
 
-    embed.set_footer(
-        text="GALAXY • Professional Trading Services"
-    )
+    mentions = interaction.user.mention
+
+    if other_member:
+        mentions += f" {other_member.mention}"
 
     notification = await channel.send(
-        content=interaction.user.mention,
+        content=mentions,
         embed=embed,
         view=TicketView(disabled=True)
     )
 
-    # Send the close button separately.
     await channel.send(
         view=TicketCloseView()
     )
 
-    # Start the visible 10-second countdown.
     asyncio.create_task(
-        ticket_countdown(notification, channel)
+        ticket_countdown(
+            notification,
+            channel,
+            ticket_type,
+            interaction.user,
+            other_member,
+            giving,
+            receiving
+        )
     )
 
     await send_log(
@@ -407,6 +556,79 @@ async def create_ticket(interaction, ticket_type):
         f"📩 New {ticket_type} ticket: {channel.mention} | "
         f"Created by {interaction.user.mention}"
     )
+
+
+# ==========================================
+# MIDDLEMAN REQUEST FORM
+# ==========================================
+
+class MiddlemanModal(discord.ui.Modal):
+
+    def __init__(self):
+        super().__init__(
+            title="Galaxy Middleman Request",
+            timeout=300
+        )
+
+        self.other_user = discord.ui.TextInput(
+            label="Other Trader",
+            placeholder="Enter @mention, user ID, or exact username",
+            required=True,
+            max_length=100
+        )
+
+        self.giving = discord.ui.TextInput(
+            label="What are you giving?",
+            placeholder="Describe what you're trading away...",
+            required=True,
+            style=discord.TextStyle.paragraph,
+            max_length=1000
+        )
+
+        self.receiving = discord.ui.TextInput(
+            label="What are you getting?",
+            placeholder="Describe what you're receiving...",
+            required=True,
+            style=discord.TextStyle.paragraph,
+            max_length=1000
+        )
+
+        self.add_item(self.other_user)
+        self.add_item(self.giving)
+        self.add_item(self.receiving)
+
+    async def on_submit(self, interaction):
+
+        other_member = await find_member(
+            interaction.guild,
+            self.other_user.value
+        )
+
+        if not other_member:
+            return await interaction.response.send_message(
+                "❌ I couldn't find that user. Try their @mention or ID.",
+                ephemeral=True
+            )
+
+        if other_member.id == interaction.user.id:
+            return await interaction.response.send_message(
+                "❌ You cannot trade with yourself.",
+                ephemeral=True
+            )
+
+        if other_member.bot:
+            return await interaction.response.send_message(
+                "❌ You cannot select a bot as the other trader.",
+                ephemeral=True
+            )
+
+        await create_ticket(
+            interaction,
+            "Middleman",
+            other_member=other_member,
+            giving=self.giving.value,
+            receiving=self.receiving.value
+        )
 
 
 # ==========================================
@@ -424,12 +646,11 @@ class MiddlemanPanel(discord.ui.View):
         emoji="🤝",
         custom_id="galaxy_middleman_panel"
     )
-    async def open_mm(
-        self,
-        interaction: discord.Interaction,
-        button: discord.ui.Button
-    ):
-        await create_ticket(interaction, "Middleman")
+    async def open_mm(self, interaction, button):
+
+        await interaction.response.send_modal(
+            MiddlemanModal()
+        )
 
 
 # ==========================================
@@ -447,12 +668,74 @@ class SupportPanel(discord.ui.View):
         emoji="🎧",
         custom_id="galaxy_support_panel"
     )
-    async def open_support(
-        self,
-        interaction: discord.Interaction,
-        button: discord.ui.Button
-    ):
-        await create_ticket(interaction, "Support")
+    async def open_support(self, interaction, button):
+
+        await create_ticket(
+            interaction,
+            "Support"
+        )
+
+
+# ==========================================
+# !ADD COMMAND
+# ==========================================
+
+@bot.command()
+async def add(ctx, member: discord.Member = None):
+
+    if not is_ticket(ctx.channel):
+        return await ctx.send(
+            "❌ This command only works inside a Galaxy ticket."
+        )
+
+    if not member:
+        return await ctx.send(
+            "Usage: `!add @user`"
+        )
+
+    creator_id = get_ticket_creator(ctx.channel)
+
+    allowed = (
+        ctx.author.id == creator_id
+        or can_claim(ctx.author)
+        or ctx.author.guild_permissions.manage_channels
+    )
+
+    if not allowed:
+        return await ctx.send(
+            "❌ Only the ticket creator or authorized staff can add people."
+        )
+
+    if member.bot:
+        return await ctx.send(
+            "❌ You cannot add a bot to this ticket."
+        )
+
+    permissions = ctx.channel.overwrites_for(member)
+
+    if permissions.view_channel is True:
+        return await ctx.send(
+            f"❌ {member.mention} already has access."
+        )
+
+    await ctx.channel.set_permissions(
+        member,
+        view_channel=True,
+        send_messages=True,
+        read_message_history=True,
+        attach_files=True,
+        embed_links=True
+    )
+
+    await ctx.send(
+        f"✅ {member.mention} has been added to this ticket!"
+    )
+
+    await send_log(
+        ctx.guild,
+        f"➕ {member.mention} added to {ctx.channel.mention} "
+        f"by {ctx.author.mention}"
+    )
 
 
 # ==========================================
@@ -581,11 +864,7 @@ class JeffView(discord.ui.View):
         style=discord.ButtonStyle.success,
         emoji="🌌"
     )
-    async def join(
-        self,
-        interaction: discord.Interaction,
-        button: discord.ui.Button
-    ):
+    async def join(self, interaction, button):
 
         guild = interaction.guild
         member = guild.get_member(self.target_id)
@@ -624,11 +903,7 @@ class JeffView(discord.ui.View):
         style=discord.ButtonStyle.danger,
         emoji="🚪"
     )
-    async def leave(
-        self,
-        interaction: discord.Interaction,
-        button: discord.ui.Button
-    ):
+    async def leave(self, interaction, button):
 
         if interaction.user.id != OWNER_ID:
             return await interaction.response.send_message(
@@ -707,16 +982,17 @@ async def jeff(ctx, member: discord.Member = None):
 # ==========================================
 
 @bot.event
-async def setup_hook():
-
-    bot.add_view(TicketView())
-    bot.add_view(TicketCloseView())
-    bot.add_view(MiddlemanPanel())
-    bot.add_view(SupportPanel())
-
-
-@bot.event
 async def on_ready():
+
+    global views_registered
+
+    if not views_registered:
+        bot.add_view(TicketView())
+        bot.add_view(TicketCloseView())
+        bot.add_view(MiddlemanPanel())
+        bot.add_view(SupportPanel())
+
+        views_registered = True
 
     print(f"GalaxyBot online as {bot.user}")
     print(f"Claim roles loaded: {len(CLAIM_ROLE_IDS)}")
