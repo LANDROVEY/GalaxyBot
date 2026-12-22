@@ -94,6 +94,13 @@ def get_ticket_creator(channel):
     return None
 
 
+def can_close(member):
+    return (
+        can_claim(member)
+        or member.guild_permissions.manage_channels
+    )
+
+
 async def send_log(guild, message):
     if not LOG_CHANNEL_ID:
         return
@@ -275,7 +282,6 @@ class TicketView(discord.ui.View):
                 ephemeral=True
             )
 
-        # Get the original ticket ID from the notification.
         match = re.search(
             r"<#(\d+)>",
             interaction.message.content or ""
@@ -340,7 +346,7 @@ class TicketView(discord.ui.View):
 
 
 # ==========================================
-# CLOSE BUTTON
+# CLOSE BUTTON - STAFF ONLY
 # ==========================================
 
 class TicketCloseView(discord.ui.View):
@@ -356,17 +362,9 @@ class TicketCloseView(discord.ui.View):
     )
     async def close(self, interaction, button):
 
-        creator_id = get_ticket_creator(interaction.channel)
-
-        allowed = (
-            interaction.user.id == creator_id
-            or can_claim(interaction.user)
-            or interaction.user.guild_permissions.manage_channels
-        )
-
-        if not allowed:
+        if not can_close(interaction.user):
             return await interaction.response.send_message(
-                "❌ You cannot close this ticket.",
+                "❌ Only authorized Galaxy staff can close tickets.",
                 ephemeral=True
             )
 
@@ -407,6 +405,9 @@ async def ticket_countdown(
 ):
 
     for seconds in range(10, 0, -1):
+
+        if ticket_channel.id in active_claims:
+            return
 
         embed = create_ticket_embed(
             ticket_type,
@@ -562,14 +563,14 @@ async def create_ticket(
     if other_member:
         mentions += f" {other_member.mention}"
 
-    # Send trade details into the private ticket.
+    # Original private ticket
     await ticket_channel.send(
         content=mentions,
         embed=embed,
         view=TicketCloseView()
     )
 
-    # Send the claim notification into #ticket_claim.
+    # Notification in ticket_claim
     notification = await claim_channel.send(
         content=(
             f"🎫 **NEW {ticket_type.upper()} TICKET**\n"
@@ -580,7 +581,6 @@ async def create_ticket(
         view=TicketView(disabled=True)
     )
 
-    # Start the 10-second countdown on the notification.
     asyncio.create_task(
         ticket_countdown(
             notification,
@@ -726,17 +726,9 @@ async def add(ctx, member: discord.Member = None):
     if not member:
         return await ctx.send("Usage: `!add @user`")
 
-    creator_id = get_ticket_creator(ctx.channel)
-
-    allowed = (
-        ctx.author.id == creator_id
-        or can_claim(ctx.author)
-        or ctx.author.guild_permissions.manage_channels
-    )
-
-    if not allowed:
+    if not can_close(ctx.author):
         return await ctx.send(
-            "❌ Only the ticket creator or authorized staff can add people."
+            "❌ Only authorized Galaxy staff can add people."
         )
 
     if member.bot:
@@ -831,7 +823,7 @@ async def galaxysetup(ctx):
 
 
 # ==========================================
-# !CLOSE COMMAND
+# !CLOSE COMMAND - STAFF ONLY
 # ==========================================
 
 @bot.command()
@@ -842,16 +834,10 @@ async def close(ctx):
             "❌ This command only works inside a ticket."
         )
 
-    creator_id = get_ticket_creator(ctx.channel)
-
-    allowed = (
-        ctx.author.id == creator_id
-        or can_claim(ctx.author)
-        or ctx.author.guild_permissions.manage_channels
-    )
-
-    if not allowed:
-        return await ctx.send("❌ You cannot close this ticket.")
+    if not can_close(ctx.author):
+        return await ctx.send(
+            "❌ Only authorized Galaxy staff can close tickets."
+        )
 
     await ctx.send("🔒 Closing ticket in 5 seconds...")
 
@@ -865,7 +851,9 @@ async def close(ctx):
     active_claims.pop(ctx.channel.id, None)
 
     try:
-        await ctx.channel.delete(reason=f"Closed by {ctx.author}")
+        await ctx.channel.delete(
+            reason=f"Closed by {ctx.author}"
+        )
     except discord.HTTPException:
         pass
 
@@ -909,7 +897,10 @@ class JeffView(discord.ui.View):
                 ephemeral=True
             )
 
-        await member.add_roles(role, reason="Joined Galaxy")
+        await member.add_roles(
+            role,
+            reason="Joined Galaxy"
+        )
 
         await interaction.response.send_message(
             f"✅ {member.mention} has received the Client role!",
@@ -985,7 +976,10 @@ async def jeff(ctx, member: discord.Member = None):
         color=discord.Color.red()
     )
 
-    await ctx.send(embed=embed, view=JeffView(member))
+    await ctx.send(
+        embed=embed,
+        view=JeffView(member)
+    )
 
 
 # ==========================================
@@ -1009,7 +1003,7 @@ async def on_ready():
     print(f"Claim roles loaded: {len(CLAIM_ROLE_IDS)}")
     print(f"Ticket claim channel: {TICKET_CLAIM_CHANNEL_ID}")
 
-    if len(CLAIM_ROLE_IDS) == 0:
+    if not CLAIM_ROLE_IDS:
         print("WARNING: No CLAIM_ROLE_IDS configured!")
 
 
