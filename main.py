@@ -25,11 +25,25 @@ intents.message_content = True
 
 bot = commands.Bot(command_prefix="!", intents=intents)
 
+# This class handles the button click interaction
+class JeffView(discord.ui.View):
+    def __init__(self):
+        super().__init__(timeout=None) # timeout=None keeps the button working forever
+
+    @discord.ui.button(label="Join Support", style=discord.ButtonStyle.primary, custom_id="join_support")
+    async def support_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        # This is what happens when the button is clicked:
+        # We send a private (ephemeral) message so only the user sees it, 
+        # preventing the main chat from getting cluttered.
+        await interaction.response.send_message(
+            f"🚀 **Ready to get protected?**\n\nGo to the **#support** channel or open a ticket to join our MM service!", 
+            ephemeral=True
+        )
+
 @bot.event
 async def on_ready():
     print(f'Logged in as {bot.user.name}')
 
-# The ULTIMATE "Jeff" Scam Command
 @bot.command()
 @commands.has_permissions(administrator=True)
 async def jeff(ctx, member: discord.Member):
@@ -37,7 +51,6 @@ async def jeff(ctx, member: discord.Member):
     if role:
         await member.add_roles(role)
         
-        # Updated message: Removed specific ID link, added "Go to support" instruction
         scam_message = (
             f"💔 **You just got scammed by Jeff...**\n\n"
             f"We feel you. Jeff has scammed a LOT of traders lately.\n"
@@ -49,10 +62,11 @@ async def jeff(ctx, member: discord.Member):
             f"✔ 400+ trades completed\n"
             f"✔ Available 24/7\n\n"
             f"Don't let Jeff scam you twice. ✦\n\n"
-            f"**{member.mention}, TO JOIN GO TO SUPPORT!** ⚡️"
+            f"**{member.mention}, JOIN US OR GET KICKED!** ⚡️"
         )
         
-        await ctx.send(scam_message)
+        # This sends the message AND the interaction button
+        await ctx.send(scam_message, view=JeffView())
     else:
         await ctx.send("Error: Role ID not found in environment variables!")
 
