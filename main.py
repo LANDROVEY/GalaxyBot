@@ -17,7 +17,10 @@ def keep_alive():
 # ---------------------------
 
 TOKEN = os.getenv('DISCORD_TOKEN')
-CLIENT_ROLE_ID = int(os.getenv('CLIENT_ROLE_ID')) 
+try:
+    CLIENT_ROLE_ID = int(os.getenv('CLIENT_ROLE_ID'))
+except (TypeError, ValueError):
+    CLIENT_ROLE_ID = 0 # Fallback if not set
 
 intents = discord.Intents.default()
 intents.members = True 
@@ -52,7 +55,7 @@ class TicketLaunchView(discord.ui.View):
         overwrites = {
             guild.default_role: discord.PermissionOverwrite(read_messages=False),
             user: discord.PermissionOverwrite(read_messages=True, send_messages=True),
-            guild.get_role(CLIENT_ROLE_ID): discord.PermissionOverwrite(read_messages=True, send_messages=True)
+            guild.get_role(CLIENT_ROLE_ID): discord.PermissionOverwrite(read_messages=True, send_messages=True) if CLIENT_ROLE_ID != 0 else None
         }
         
         channel = await guild.create_text_channel(
@@ -65,7 +68,7 @@ class TicketLaunchView(discord.ui.View):
         
         welcome_embed = discord.Embed(
             title="Galaxy Support Center", 
-            description=f"Welcome {user.mention}! Please describe your issue in detail, and a member of our staff will assist you shortly.\n\n**Staff Role:** <@&{CLIENT_ROLE_ID}>", 
+            description=f"Welcome {user.mention}! Please describe your issue in detail, and a member of our staff will assist you shortly.", 
             color=discord.Color.from_rgb(255, 215, 0) # Gold
         )
         await channel.send(embed=welcome_embed, view=TicketCloseView())
@@ -83,4 +86,6 @@ async def setup_tickets(ctx):
     await ctx.send(embed=embed, view=TicketLaunchView())
 
 @bot.command()
-@commands.has_permissions(administrator=True
+@commands.has_permissions(administrator=True)
+async def jeff(ctx, member: discord.Member):
+    # The theatrical "Jeff" command
