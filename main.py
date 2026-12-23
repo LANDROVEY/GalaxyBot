@@ -520,6 +520,70 @@ async def galaxysetup(ctx):
     await ctx.send("✅ Galaxy ticket panels posted!")
 
 @bot.command()
+async def ban(ctx, member: discord.Member = None, *, reason="No reason provided"):
+    """Ban a member: !ban @user reason"""
+    if not can_claim(ctx.author):
+        return await ctx.send("❌ Only authorized Galaxy staff can use this command.")
+    if member is None:
+        return await ctx.send("Usage: `!ban @user reason`")
+    if member.id == ctx.author.id:
+        return await ctx.send("❌ You cannot ban yourself.")
+    if member.id == ctx.guild.owner_id:
+        return await ctx.send("❌ You cannot ban the server owner.")
+    if member.top_role >= ctx.author.top_role and ctx.author.id != ctx.guild.owner_id:
+        return await ctx.send("❌ You cannot ban someone with an equal or higher role than yours.")
+    if not ctx.guild.me.guild_permissions.ban_members:
+        return await ctx.send("❌ I need the **Ban Members** permission to do that.")
+    if member.top_role >= ctx.guild.me.top_role:
+        return await ctx.send("❌ My highest role must be above that member's highest role.")
+
+    reason = reason.strip() or "No reason provided"
+    try:
+        await member.ban(reason=f"Banned by {ctx.author} ({ctx.author.id}): {reason}")
+    except discord.Forbidden:
+        return await ctx.send("❌ Discord blocked the ban. Check my permissions and role hierarchy.")
+    except discord.HTTPException:
+        return await ctx.send("❌ The ban failed. Please try again.")
+
+    await ctx.send(f"🔨 **{member}** has been banned.\n**Reason:** {reason}")
+    await send_log(ctx.guild, f"🔨 **Member Banned**\n**User:** {member} (`{member.id}`)\n**Moderator:** {ctx.author.mention}\n**Reason:** {reason}")
+
+
+@bot.command()
+async def unban(ctx, user_id: str = None, *, reason="No reason provided"):
+    """Unban a user by their Discord ID: !unban USER_ID reason"""
+    if not can_claim(ctx.author):
+        return await ctx.send("❌ Only authorized Galaxy staff can use this command.")
+    if not user_id:
+        return await ctx.send("Usage: `!unban USER_ID reason`\nExample: `!unban 123456789012345678 Appeal accepted`")
+
+    # Accept a raw ID or a copied Discord user mention.
+    user_id = user_id.strip()
+    match = re.fullmatch(r"<@!?(\d+)>", user_id)
+    if match:
+        user_id = match.group(1)
+    if not user_id.isdigit():
+        return await ctx.send("❌ Please provide a valid Discord user ID or mention.")
+
+    if not ctx.guild.me.guild_permissions.ban_members:
+        return await ctx.send("❌ I need the **Ban Members** permission to unban users.")
+
+    user = discord.Object(id=int(user_id))
+    reason = reason.strip() or "No reason provided"
+    try:
+        await ctx.guild.unban(user, reason=f"Unbanned by {ctx.author} ({ctx.author.id}): {reason}")
+    except discord.NotFound:
+        return await ctx.send("❌ That user is not currently banned from this server.")
+    except discord.Forbidden:
+        return await ctx.send("❌ Discord blocked the unban. Check my permissions.")
+    except discord.HTTPException:
+        return await ctx.send("❌ The unban failed. Please try again.")
+
+    await ctx.send(f"✅ User ID `{user_id}` has been unbanned.\n**Reason:** {reason}")
+    await send_log(ctx.guild, f"✅ **Member Unbanned**\n**User ID:** `{user_id}`\n**Moderator:** {ctx.author.mention}\n**Reason:** {reason}")
+
+
+@bot.command()
 async def close(ctx):
     if not is_ticket(ctx.channel):
         return await ctx.send("❌ This only works inside a ticket.")
