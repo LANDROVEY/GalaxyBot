@@ -86,7 +86,7 @@ def get_rank(member):
     return ranks[0]
 
 
-def change_member_rank_for_wheel(member, selected_role_id, won):
+async def change_member_rank_for_wheel(member, selected_role_id, won):
     guild = bot.get_guild(GUILD_ID)
 
     if guild is None:
