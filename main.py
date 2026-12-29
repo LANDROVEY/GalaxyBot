@@ -9,6 +9,7 @@ import urllib.parse
 import urllib.request
 import urllib.error
 from flask import request, redirect, session, jsonify, render_template_string
+import os
 
 DISCORD_CLIENT_ID = os.getenv("DISCORD_CLIENT_ID")
 DISCORD_CLIENT_SECRET = os.getenv("DISCORD_CLIENT_SECRET")
