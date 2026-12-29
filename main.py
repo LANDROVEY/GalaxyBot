@@ -1622,6 +1622,61 @@ async def mute(ctx, member: discord.Member = None, *, details=None):
         f"**Reason:** {reason}"
     )
 
+@bot.command()
+async def unmute(ctx, member: discord.Member = None):
+    if not can_claim(ctx.author):
+        return await ctx.send(
+            "❌ Only authorized Galaxy staff can use this command."
+        )
+
+    if member is None:
+        return await ctx.send("Usage: `!unmute @user`")
+
+    muted_role = ctx.guild.get_role(MUTED_ROLE_ID)
+
+    if muted_role is None:
+        return await ctx.send("❌ Muted role not found.")
+
+    has_muted_role = muted_role in member.roles
+    is_timed_out = member.is_timed_out()
+
+    if not has_muted_role and not is_timed_out:
+        return await ctx.send("❌ This member isn't muted.")
+
+    try:
+        if has_muted_role:
+            await member.remove_roles(
+                muted_role,
+                reason=f"Unmuted by {ctx.author}"
+            )
+
+        if is_timed_out:
+            await member.timeout(
+                None,
+                reason=f"Unmuted by {ctx.author}"
+            )
+
+    except discord.Forbidden:
+        return await ctx.send("❌ I don't have permission to unmute them.")
+
+    except discord.HTTPException:
+        return await ctx.send("❌ Failed to unmute this member.")
+
+    with db_connect() as db:
+        db.execute(
+            "DELETE FROM active_mutes WHERE guild_id=? AND user_id=?",
+            (ctx.guild.id, member.id)
+        )
+
+    await ctx.send(f"🔊 **{member}** has been unmuted!")
+
+    await send_log(
+        ctx.guild,
+        f"🔊 **Member Unmuted**\n"
+        f"**User:** {member.mention}\n"
+        f"**Moderator:** {ctx.author.mention}"
+    )
+
 
 # ==========================================
 # UNBAN COMMAND
