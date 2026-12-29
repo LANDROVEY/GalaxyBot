@@ -18,6 +18,8 @@ TOKEN = os.getenv("DISCORD_TOKEN")
 OWNER_ID = int(os.getenv("OWNER_ID", "0"))
 CLIENT_ROLE_ID = int(os.getenv("CLIENT_ROLE_ID", "0"))
 LOG_CHANNEL_ID = int(os.getenv("LOG_CHANNEL_ID", "0"))
+VOUCH_CHANNEL_ID = int(os.getenv("VOUCH_CHANNEL_ID", "0"))
+MM_FEE_INFO = os.getenv("MM_FEE_INFO", "Galaxy middleman fees may be paid using Blox Fruits items/currency, Robux, or another item/payment agreed with staff. The exact fee depends on the trade. Open a Middleman ticket and confirm the amount and payment method with your assigned middleman before sending anything.")
 
 MM_PANEL_CHANNEL_ID = int(os.getenv("MM_PANEL_CHANNEL_ID", "0"))
 SUPPORT_PANEL_CHANNEL_ID = int(os.getenv("SUPPORT_PANEL_CHANNEL_ID", "0"))
@@ -72,6 +74,13 @@ def init_database():
         db.execute("""CREATE TABLE IF NOT EXISTS suggestions (
             id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, suggestion TEXT,
             created_at TEXT)""")
+        db.execute("""CREATE TABLE IF NOT EXISTS ticket_trades (
+            channel_id INTEGER PRIMARY KEY, guild_id INTEGER NOT NULL,
+            creator_id INTEGER NOT NULL, other_id INTEGER,
+            giving TEXT, receiving TEXT, ticket_type TEXT NOT NULL,
+            completed INTEGER NOT NULL DEFAULT 0, completed_by INTEGER,
+            completion_posted INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL)""")
 
 init_database()
 
@@ -122,6 +131,73 @@ def get_ticket_creator(channel):
             except ValueError:
                 pass
     return None
+
+
+def get_ticket_trade(channel_id):
+    with db_connect() as db:
+        return db.execute(
+            """SELECT guild_id, creator_id, other_id, giving, receiving,
+                      ticket_type, completed, completed_by, completion_posted
+               FROM ticket_trades WHERE channel_id=?""",
+            (channel_id,)
+        ).fetchone()
+
+
+async def find_vouch_channel(guild):
+    if VOUCH_CHANNEL_ID:
+        channel = guild.get_channel(VOUCH_CHANNEL_ID)
+        if isinstance(channel, discord.TextChannel):
+            return channel
+    for channel in guild.text_channels:
+        if channel.name.lower().replace("-", "").replace("_", "") in ("vouch", "vouches"):
+            return channel
+    return None
+
+
+async def publish_completed_trade(channel):
+    """Publish a factual completed-trade record once, only after staff marks it complete."""
+    trade = get_ticket_trade(channel.id)
+    if not trade:
+        return False, "No saved trade details were found for this ticket."
+    guild_id, creator_id, other_id, giving, receiving, ticket_type, completed, completed_by, posted = trade
+    if ticket_type != "Middleman":
+        return False, "Support tickets do not create trade records."
+    if not completed:
+        return False, "This ticket was not marked complete. Staff must run `!mmcomplete` first."
+    if posted:
+        return False, "This completed trade has already been posted."
+    vouch_channel = await find_vouch_channel(channel.guild)
+    if not vouch_channel:
+        return False, "I couldn't find #vouches. Set VOUCH_CHANNEL_ID in Render or create a #vouches channel."
+    count = 1
+    with db_connect() as db:
+        db.execute("UPDATE ticket_trades SET completion_posted=1 WHERE channel_id=? AND completion_posted=0",
+                   (channel.id,))
+        if db.total_changes == 0:
+            return False, "This completed trade has already been posted."
+        count = db.execute(
+            "SELECT COUNT(*) FROM ticket_trades WHERE completed=1 AND completion_posted=1 AND (creator_id=? OR other_id=?)",
+            (creator_id, creator_id)
+        ).fetchone()[0]
+    embed = discord.Embed(
+        title="✅ TRADE COMPLETED",
+        description="A Galaxy middleman ticket was marked completed by staff.",
+        color=discord.Color.from_rgb(45, 190, 120),
+        timestamp=datetime.now(timezone.utc)
+    )
+    embed.add_field(name="👤 Trader 1", value=f"<@{creator_id}>", inline=True)
+    embed.add_field(name="👤 Trader 2", value=f"<@{other_id}>" if other_id else "Not recorded", inline=True)
+    embed.add_field(name="🛡️ Marked complete by", value=f"<@{completed_by}>" if completed_by else "Galaxy Staff", inline=False)
+    embed.add_field(name="💵 Trade details", value=f"**Giving:** {(giving or 'Not provided')[:900]}\n**Receiving:** {(receiving or 'Not provided')[:900]}", inline=False)
+    embed.add_field(name="📊 Completed trade records for ticket creator", value=str(count), inline=False)
+    embed.set_footer(text="GALAXY • MIDDLEMAN SERVICES")
+    try:
+        await vouch_channel.send(embed=embed)
+    except discord.HTTPException:
+        with db_connect() as db:
+            db.execute("UPDATE ticket_trades SET completion_posted=0 WHERE channel_id=?", (channel.id,))
+        raise
+    return True, f"Completed trade record posted in {vouch_channel.mention}."
 
 async def send_log(guild, message):
     if LOG_CHANNEL_ID:
@@ -294,6 +370,11 @@ class TicketCloseView(discord.ui.View):
             return await interaction.response.send_message("❌ Only authorized Galaxy staff can close tickets.", ephemeral=True)
         await interaction.response.send_message("🔒 Ticket will close in 5 seconds.")
         await send_log(interaction.guild, f"🔒 Ticket {interaction.channel.name} closed by {interaction.user}")
+        posted, message = await publish_completed_trade(interaction.channel)
+        if posted:
+            await interaction.channel.send(f"📣 {message}")
+        elif "not marked complete" in message:
+            await interaction.channel.send("ℹ️ No vouch was posted because staff did not mark this trade complete with `!mmcomplete`.")
         await asyncio.sleep(5)
         active_claims.pop(interaction.channel.id, None)
         try:
@@ -348,6 +429,14 @@ async def create_ticket(interaction, ticket_type, other_member=None, giving=None
         name=f"{prefix}-{interaction.user.name}".lower().replace(" ", "-")[:90],
         category=category, overwrites=overwrites,
         topic=f"GALAXY_TICKET | type={ticket_type} | creator={interaction.user.id}")
+    with db_connect() as db:
+        db.execute(
+            """INSERT OR REPLACE INTO ticket_trades
+               (channel_id, guild_id, creator_id, other_id, giving, receiving, ticket_type, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            (ticket.id, guild.id, interaction.user.id, other_member.id if other_member else None,
+             giving, receiving, ticket_type, datetime.now(timezone.utc).isoformat())
+        )
     await interaction.followup.send(f"✅ Ticket created: {ticket.mention}", ephemeral=True)
     embed = create_ticket_embed(ticket_type, interaction.user, other_member, giving, receiving, seconds=10)
     mentions = interaction.user.mention + (f" {other_member.mention}" if other_member else "")
@@ -591,9 +680,63 @@ async def close(ctx):
         return await ctx.send("❌ Only authorized staff can close tickets.")
     await ctx.send("🔒 Closing ticket in 5 seconds...")
     await send_log(ctx.guild, f"🔒 {ctx.channel.name} closed by {ctx.author}")
+    posted, message = await publish_completed_trade(ctx.channel)
+    if posted:
+        await ctx.send(f"📣 {message}")
+    elif "not marked complete" in message:
+        await ctx.send("ℹ️ No vouch was posted because staff did not mark this trade complete with `!mmcomplete`.")
     await asyncio.sleep(5)
     active_claims.pop(ctx.channel.id, None)
     await ctx.channel.delete(reason=f"Closed by {ctx.author}")
+
+@bot.command()
+async def mmcomplete(ctx):
+    """Staff marks a middleman trade complete; closing the ticket publishes its record."""
+    if not is_ticket(ctx.channel):
+        return await ctx.send("❌ Use this inside a Middleman ticket.")
+    if not can_close(ctx.author):
+        return await ctx.send("❌ Only authorized Galaxy staff can mark trades complete.")
+    trade = get_ticket_trade(ctx.channel.id)
+    if not trade or trade[5] != "Middleman":
+        return await ctx.send("❌ This isn't a saved Middleman trade ticket.")
+    if trade[6]:
+        return await ctx.send("✅ This trade is already marked complete. Close the ticket to publish its record.")
+    with db_connect() as db:
+        db.execute("UPDATE ticket_trades SET completed=1, completed_by=? WHERE channel_id=?",
+                   (ctx.author.id, ctx.channel.id))
+    await ctx.send("✅ **Trade marked complete.** When this ticket is closed, its completed-trade record will be posted in #vouches. Only use this after the trade really finished.")
+
+
+@bot.command()
+async def mminfo(ctx):
+    embed = discord.Embed(
+        title="🤝 HOW DOES A MIDDLEMAN WORK?",
+        description=(
+            "A middleman (MM) is a neutral person who helps two traders exchange items more safely.\\n\\n"
+            "**1.** Both traders open a Galaxy Middleman ticket and provide the trade details.\\n"
+            "**2.** An authorized Galaxy staff member claims the ticket.\\n"
+            "**3.** The middleman explains the agreed order and checks that both sides understand it.\\n"
+            "**4.** Items are transferred through the agreed process while the middleman coordinates both traders.\\n"
+            "**5.** Once both sides have completed their part, staff can mark the trade complete.\\n\\n"
+            "Keep the transaction in the ticket, verify staff roles, and save proof of the trade."
+        ),
+        color=discord.Color.blurple()
+    )
+    embed.set_footer(text="GALAXY • MIDDLEMAN SERVICES")
+    await ctx.send(embed=embed)
+
+
+@bot.command()
+async def mmfee(ctx):
+    embed = discord.Embed(
+        title="💸 GALAXY MIDDLEMAN FEES",
+        description=MM_FEE_INFO[:4000],
+        color=discord.Color.blurple()
+    )
+    embed.add_field(name="Before trading", value="Ask staff to confirm the exact fee in your ticket before sending any items or payment.", inline=False)
+    embed.set_footer(text="GALAXY • MIDDLEMAN SERVICES")
+    await ctx.send(embed=embed)
+
 
 class JeffView(discord.ui.View):
     def __init__(self, target):
