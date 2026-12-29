@@ -7,7 +7,8 @@ import random
 from datetime import datetime, timezone
 
 import discord
-from discord.ext import commands
+from discord.ext import commands, tasks
+from datetime import timedelta
 from flask import Flask
 
 # ==========================================
@@ -30,6 +31,8 @@ TICKET_CLAIM_CHANNEL_ID = int(os.getenv("TICKET_CLAIM_CHANNEL_ID", "158501318685
 MEMBER_ROLE_ID = 1584192764655050812
 UNVERIFIED_ROLE_ID = 1584192813434802257
 VERIFY_CHANNEL_ID = 1585265147772145855
+
+MUTED_ROLE_ID = 1584192907185889442
 
 CLAIM_ROLE_IDS = {
     int(x.strip()) for x in os.getenv("CLAIM_ROLE_IDS", "").split(",")
@@ -81,6 +84,12 @@ def init_database():
             completed INTEGER NOT NULL DEFAULT 0, completed_by INTEGER,
             completion_posted INTEGER NOT NULL DEFAULT 0,
             created_at TEXT NOT NULL)""")
+                db.execute("""CREATE TABLE IF NOT EXISTS active_mutes (
+            guild_id INTEGER NOT NULL,
+            user_id INTEGER NOT NULL,
+            expires_at TEXT NOT NULL,
+            PRIMARY KEY(guild_id, user_id)
+        )""")
 
 init_database()
 
@@ -239,6 +248,67 @@ async def find_member(guild, value):
         if value.lower() in (member.name.lower(), member.display_name.lower(), str(member).lower()):
             return member
     return None
+
+# ==========================================
+# GALAXY AUTOMATIC MUTE EXPIRY
+# ==========================================
+
+@tasks.loop(seconds=15)
+async def mute_expiry_checker():
+    now = datetime.now(timezone.utc).isoformat()
+
+    with db_connect() as db:
+        expired = db.execute(
+            "SELECT guild_id, user_id FROM active_mutes WHERE expires_at <= ?",
+            (now,)
+        ).fetchall()
+
+    for guild_id, user_id in expired:
+        guild = bot.get_guild(guild_id)
+
+        if guild is None:
+            continue
+
+        member = guild.get_member(user_id)
+
+        if member is None:
+            try:
+                member = await guild.fetch_member(user_id)
+            except discord.NotFound:
+                with db_connect() as db:
+                    db.execute(
+                        "DELETE FROM active_mutes WHERE guild_id=? AND user_id=?",
+                        (guild_id, user_id)
+                    )
+                continue
+            except discord.HTTPException:
+                continue
+
+        muted_role = guild.get_role(MUTED_ROLE_ID)
+
+        if muted_role is None:
+            continue
+
+        try:
+            if muted_role in member.roles:
+                await member.remove_roles(
+                    muted_role,
+                    reason="Galaxy mute duration expired"
+                )
+
+            with db_connect() as db:
+                db.execute(
+                    "DELETE FROM active_mutes WHERE guild_id=? AND user_id=?",
+                    (guild_id, user_id)
+                )
+
+        except discord.HTTPException:
+            continue
+
+
+@mute_expiry_checker.before_loop
+async def before_mute_expiry_checker():
+    await bot.wait_until_ready()
 
 # ==========================================
 # VERIFICATION
@@ -636,7 +706,122 @@ async def ban(ctx, member: discord.Member = None, *, reason="No reason provided"
 
     await ctx.send(f"🔨 **{member}** has been banned.\n**Reason:** {reason}")
     await send_log(ctx.guild, f"🔨 **Member Banned**\n**User:** {member} (`{member.id}`)\n**Moderator:** {ctx.author.mention}\n**Reason:** {reason}")
+    
+@bot.command()
+async def mute(ctx, member: discord.Member = None, *, details=None):
+    """Mute a member: !mute @user reason 14h 14m 14s"""
 
+    if not can_claim(ctx.author):
+        return await ctx.send("❌ Only authorized Galaxy staff can use this command.")
+
+    if member is None or not details:
+        return await ctx.send(
+            "Usage: `!mute @user reason 14h 14m 14s`\n"
+            "Example: `!mute @user Breaking rules 2h`"
+        )
+
+    if member.bot:
+        return await ctx.send("❌ You cannot mute a bot.")
+
+    if member.id == ctx.author.id:
+        return await ctx.send("❌ You cannot mute yourself.")
+
+    if member.id == ctx.guild.owner_id:
+        return await ctx.send("❌ You cannot mute the server owner.")
+
+    if member.top_role >= ctx.author.top_role and ctx.author.id != ctx.guild.owner_id:
+        return await ctx.send("❌ You cannot mute someone with an equal or higher role.")
+
+    if member.top_role >= ctx.guild.me.top_role:
+        return await ctx.send("❌ My highest role must be above that member's highest role.")
+
+    if not ctx.guild.me.guild_permissions.moderate_members:
+        return await ctx.send("❌ I need the **Moderate Members** permission.")
+
+    if not ctx.guild.me.guild_permissions.manage_roles:
+        return await ctx.send("❌ I need the **Manage Roles** permission.")
+
+    muted_role = ctx.guild.get_role(MUTED_ROLE_ID)
+
+    if muted_role is None:
+        return await ctx.send("❌ I couldn't find the Muted role. Check `MUTED_ROLE_ID`.")
+
+    if muted_role.managed or muted_role >= ctx.guild.me.top_role:
+        return await ctx.send("❌ Move the Muted role below my highest role.")
+
+    # Read duration from the end of the details.
+    tokens = details.split()
+    duration = timedelta()
+    duration_found = False
+    duration_pattern = re.compile(r"^(\d+)([hms])$", re.IGNORECASE)
+
+    while tokens:
+        match = duration_pattern.fullmatch(tokens[-1])
+        if not match:
+            break
+
+        amount = int(match.group(1))
+        unit = match.group(2).lower()
+
+        if unit == "h":
+            duration += timedelta(hours=amount)
+        elif unit == "m":
+            duration += timedelta(minutes=amount)
+        elif unit == "s":
+            duration += timedelta(seconds=amount)
+
+        duration_found = True
+        tokens.pop()
+
+    if not duration_found:
+        return await ctx.send(
+            "❌ Add a duration at the end, like `14h`, `30m`, or `10s`."
+        )
+
+    total_seconds = duration.total_seconds()
+
+    if total_seconds < 1 or total_seconds > 28 * 24 * 60 * 60:
+        return await ctx.send("❌ Mute duration must be between 1 second and 28 days.")
+
+    reason = " ".join(tokens).strip() or "No reason provided"
+    expires_at = datetime.now(timezone.utc) + duration
+
+    try:
+        await member.timeout(
+            expires_at,
+            reason=f"Muted by {ctx.author} ({ctx.author.id}): {reason}"
+        )
+
+        if muted_role not in member.roles:
+            await member.add_roles(muted_role, reason=reason)
+
+    except discord.Forbidden:
+        return await ctx.send("❌ Discord blocked the mute. Check my permissions and role hierarchy.")
+    except discord.HTTPException:
+        return await ctx.send("❌ The mute failed. Please try again.")
+
+    with db_connect() as db:
+        db.execute(
+            """INSERT OR REPLACE INTO active_mutes
+            (guild_id, user_id, expires_at)
+            VALUES (?, ?, ?)""",
+            (ctx.guild.id, member.id, expires_at.isoformat())
+        )
+
+    await ctx.send(
+        f"🔇 **{member}** has been muted.\n"
+        f"**Duration:** {duration}\n"
+        f"**Reason:** {reason}"
+    )
+
+    await send_log(
+        ctx.guild,
+        f"🔇 **Member Muted**\n"
+        f"**User:** {member} (`{member.id}`)\n"
+        f"**Moderator:** {ctx.author.mention}\n"
+        f"**Duration:** {duration}\n"
+        f"**Reason:** {reason}"
+    )
 
 @bot.command()
 async def unban(ctx, user_id: str = None, *, reason="No reason provided"):
@@ -1034,6 +1219,10 @@ async def event(ctx):
 @bot.event
 async def on_ready():
     global views_registered
+    
+        if not mute_expiry_checker.is_running():
+        mute_expiry_checker.start()
+            
     if not views_registered:
         bot.add_view(TicketView())
         bot.add_view(TicketCloseView())
