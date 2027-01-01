@@ -1068,6 +1068,39 @@ async def jeff(ctx, member: discord.Member = None):
 # FUN COMMANDS + XP / LEVELS / COINS
 # ==========================================
 
+GALAXY_FUN_COLOR = discord.Color.from_rgb(119, 79, 220)
+GALAXY_FUN_ACCENT = discord.Color.from_rgb(65, 115, 235)
+
+def galaxy_fun_embed(ctx, title, description, color=None):
+    """Build the shared Galaxy purple/blue embed used by fun commands."""
+    embed = discord.Embed(
+        title=f"✦ {title}",
+        description=description,
+        color=color or GALAXY_FUN_COLOR,
+        timestamp=datetime.now(timezone.utc)
+    )
+    embed.set_author(
+        name=f"{ctx.author.display_name} • Galaxy Fun",
+        icon_url=ctx.author.display_avatar.url
+    )
+    embed.set_footer(text="GALAXY  •  FUN ZONE")
+    return embed
+
+async def send_galaxy_fun(ctx, title, description, color=None, image_url=None):
+    embed = galaxy_fun_embed(ctx, title, description, color)
+    if image_url:
+        embed.set_image(url=image_url)
+    return await ctx.send(embed=embed)
+
+ANIME_HUG_GIFS = [
+    "https://media1.tenor.com/m/AO-1yttBeH8AAAAd/anime-hug.gif",
+    "https://media1.tenor.com/m/OtpMmSl9LdwAAAAd/hugs-anime-hug.gif",
+    "https://media1.tenor.com/m/02WIuRmBPtMAAAAd/anime-hug.gif",
+]
+
+trivia_sessions = {}
+guess_sessions = {}
+
 @bot.listen("on_message")
 async def galaxy_xp_listener(message):
     if message.author.bot or not message.guild:
@@ -1087,102 +1120,173 @@ async def galaxy_xp_listener(message):
 @bot.command()
 async def hug(ctx, member: discord.Member = None):
     if not member:
-        return await ctx.send("Usage: `!hug @user`")
-    await ctx.send(f"🤗 {ctx.author.mention} sends a friendly hug to {member.mention}!")
+        embed = galaxy_fun_embed(ctx, "HUG COMMAND", "Give someone a friendly anime hug!\n\n**Usage:** `!hug @user`", GALAXY_FUN_ACCENT)
+        return await ctx.send(embed=embed)
+    embed = galaxy_fun_embed(ctx, "ANIME HUG", f"🤗 **{ctx.author.mention}** sends a warm hug to **{member.mention}**!")
+    embed.set_image(url=random.choice(ANIME_HUG_GIFS))
+    await ctx.send(embed=embed)
+
 
 @bot.command()
 async def ship(ctx, first: discord.Member = None, second: discord.Member = None):
     first = first or ctx.author
-    second = second or random.choice([m for m in ctx.guild.members if not m.bot and m.id != first.id])
+    if second is None:
+        possible = [m for m in ctx.guild.members if not m.bot and m.id != first.id]
+        if not possible:
+            return await send_galaxy_fun(ctx, "SHIP METER", "There isn't another eligible member to pair with yet.", GALAXY_FUN_ACCENT)
+        second = random.choice(possible)
+    if first.id == second.id:
+        return await send_galaxy_fun(ctx, "SHIP METER", "Pick two different people for the ship meter! 💫", GALAXY_FUN_ACCENT)
     score = random.randint(0, 100)
-    await ctx.send(f"💞 {first.display_name} + {second.display_name} = **{score}%** friendship compatibility!")
+    bar = "💗" * (score // 10) + "🖤" * (10 - score // 10)
+    verdict = "Cosmic soulmates ✨" if score >= 90 else "A strong duo 💞" if score >= 70 else "Could be a fun team 🌟" if score >= 40 else "The stars are undecided 🌙"
+    embed = galaxy_fun_embed(ctx, "GALAXY SHIP METER", f"**{first.display_name}**  ×  **{second.display_name}**\n\n{bar}\n**Compatibility: {score}%**\n*{verdict}*")
+    embed.add_field(name="PAIRING", value=f"{first.mention}  +  {second.mention}", inline=False)
+    await ctx.send(embed=embed)
+
 
 @bot.command(name="8ball")
 async def eightball(ctx, *, question=None):
     if not question:
-        return await ctx.send("Ask me something! Example: `!8ball will I win?`")
-    await ctx.send("🎱 " + random.choice(["Absolutely!", "Probably!", "Maybe.", "Ask again later.", "I don't think so.", "Definitely not!"]))
+        return await send_galaxy_fun(ctx, "MAGIC 8-BALL", "Ask me something!\n**Usage:** `!8ball will I win?`", GALAXY_FUN_ACCENT)
+    answer = random.choice(["Absolutely! 🌟", "The stars say yes.", "Probably!", "Maybe. 👀", "Ask again later. 🌙", "Not looking likely.", "Definitely not!"])
+    embed = galaxy_fun_embed(ctx, "MAGIC 8-BALL", f"**Question**\n{question[:900]}\n\n**The Galaxy says...**\n🎱 {answer}")
+    await ctx.send(embed=embed)
+
 
 @bot.command()
 async def joke(ctx):
-    await ctx.send(random.choice(["Why did the computer get cold? It left its Windows open. 😂",
-                                  "Why was the math book sad? It had too many problems. 😂",
-                                  "I told my bot a joke. It didn't react. Typical. 🤖"]))
+    joke_text = random.choice([
+        "Why did the computer get cold? It left its Windows open. 😂",
+        "Why was the math book sad? It had too many problems. 😂",
+        "I told my bot a joke. It didn't react. Typical. 🤖",
+    ])
+    await send_galaxy_fun(ctx, "GALAXY COMEDY CLUB", joke_text)
+
 
 @bot.command()
 async def meme(ctx):
-    await ctx.send(random.choice(["When the Wi-Fi disconnects: my villain origin story. 😭",
-                                  "Me: one more game. Also me: sees sunrise. 💀",
-                                  "That moment the bot actually works first try. 🥳"]))
+    meme_text = random.choice([
+        "When the Wi-Fi disconnects: my villain origin story. 😭",
+        "Me: one more game. Also me: sees sunrise. 💀",
+        "That moment the bot actually works first try. 🥳",
+    ])
+    await send_galaxy_fun(ctx, "MEME TRANSMISSION", meme_text)
+
 
 @bot.command()
 async def coinflip(ctx):
-    await ctx.send(f"🪙 It landed on **{random.choice(['Heads', 'Tails'])}**!")
+    result = random.choice(["Heads", "Tails"])
+    emoji = "🌕" if result == "Heads" else "🌑"
+    await send_galaxy_fun(ctx, "COSMIC COIN FLIP", f"The coin landed on...\n\n{emoji} **{result.upper()}**")
+
 
 @bot.command()
 async def roll(ctx, sides: int = 6):
     if sides < 2 or sides > 1000:
-        return await ctx.send("Choose between 2 and 1000 sides.")
-    await ctx.send(f"🎲 You rolled **{random.randint(1, sides)}**!")
+        return await send_galaxy_fun(ctx, "DICE ROLL", "Choose a dice with between **2 and 1,000** sides.", GALAXY_FUN_ACCENT)
+    result = random.randint(1, sides)
+    await send_galaxy_fun(ctx, "DICE ROLL", f"🎲 You rolled a **{result}** on a **D{sides}**!")
+
 
 @bot.command()
 async def rate(ctx, *, thing=None):
     if not thing:
-        return await ctx.send("Usage: `!rate something`")
-    await ctx.send(f"⭐ I'd rate **{thing[:100]}** a **{random.randint(0, 100)}/100**!")
+        return await send_galaxy_fun(ctx, "GALAXY RATING MACHINE", "Tell me what to rate!\n**Usage:** `!rate something`", GALAXY_FUN_ACCENT)
+    score = random.randint(0, 100)
+    await send_galaxy_fun(ctx, "GALAXY RATING MACHINE", f"**Subject:** {thing[:700]}\n\n⭐ **{score}/100**")
+
 
 @bot.command()
 async def roast(ctx, member: discord.Member = None):
     member = member or ctx.author
-    await ctx.send(f"🔥 {member.mention}, your Wi-Fi has more commitment than your game strategy. (Just a joke!)")
+    roast_line = random.choice([
+        "your Wi-Fi has more commitment than your game strategy. 🔥",
+        "even the loading screen is getting impatient. 💀",
+        "your aim has its own orbit around the target. 🪐",
+        "you bring ' reconnecting...' energy to every lobby. 📡",
+    ])
+    await send_galaxy_fun(ctx, "FRIENDLY ROAST", f"{member.mention}, {roast_line}\n\n*Just a joke. Galaxy peace treaty remains active.*")
+
 
 @bot.command()
 async def pick(ctx, *, choices=None):
-    if not choices or len(choices.split(",")) < 2:
-        return await ctx.send("Usage: `!pick pizza, burgers, tacos`")
-    await ctx.send(f"🤔 I pick **{random.choice([x.strip() for x in choices.split(',') if x.strip()])}**!")
+    options = [x.strip() for x in choices.split(",") if x.strip()] if choices else []
+    if len(options) < 2:
+        return await send_galaxy_fun(ctx, "GALAXY DECIDER", "Give me at least two choices, separated by commas.\n**Example:** `!pick pizza, burgers, tacos`", GALAXY_FUN_ACCENT)
+    chosen = random.choice(options)
+    embed = galaxy_fun_embed(ctx, "GALAXY DECIDER", f"Out of **{len(options)} choices**, the stars selected...\n\n🌠 **{chosen[:900]}**")
+    await ctx.send(embed=embed)
+
 
 @bot.command()
 async def rps(ctx, choice=None):
     options = ["rock", "paper", "scissors"]
     if not choice or choice.lower() not in options:
-        return await ctx.send("Usage: `!rps rock` (or paper/scissors)")
+        return await send_galaxy_fun(ctx, "ROCK • PAPER • SCISSORS", "Choose your move.\n**Usage:** `!rps rock`\nValid moves: rock, paper, scissors.", GALAXY_FUN_ACCENT)
+    choice = choice.lower()
     bot_choice = random.choice(options)
-    result = "It's a tie!"
-    if (choice.lower(), bot_choice) in [("rock", "scissors"), ("paper", "rock"), ("scissors", "paper")]:
-        result = "You win!"
-    elif choice.lower() != bot_choice:
-        result = "I win!"
-    await ctx.send(f"✊ You chose **{choice.lower()}**, I chose **{bot_choice}**. {result}")
+    result = "It's a tie! 🤝"
+    if (choice, bot_choice) in [("rock", "scissors"), ("paper", "rock"), ("scissors", "paper")]:
+        result = "You win! 🏆"
+    elif choice != bot_choice:
+        result = "I win this round! 🌌"
+    embed = galaxy_fun_embed(ctx, "ROCK • PAPER • SCISSORS", f"**You:** {choice.title()}\n**Galaxy Bot:** {bot_choice.title()}\n\n**{result}**")
+    await ctx.send(embed=embed)
+
 
 @bot.command()
 async def trivia(ctx):
     question, answer, choices = random.choice([
-        ("What is the largest planet?", "jupiter", "Mars, Jupiter, Venus"),
-        ("How many sides does a hexagon have?", "six", "Five, Six, Eight"),
-        ("What is the capital of Japan?", "tokyo", "Seoul, Tokyo, Beijing")
+        ("What is the largest planet?", "jupiter", ["Mars", "Jupiter", "Venus"]),
+        ("How many sides does a hexagon have?", "six", ["Five", "Six", "Eight"]),
+        ("What is the capital of Japan?", "tokyo", ["Seoul", "Tokyo", "Beijing"]),
+        ("Which planet is known as the Red Planet?", "mars", ["Mars", "Neptune", "Mercury"]),
     ])
-    await ctx.send(f"🧠 **{question}**\nChoices: {choices}\nAnswer with `!answer your-answer`.")
+    trivia_sessions[ctx.author.id] = answer
+    embed = galaxy_fun_embed(ctx, "GALAXY TRIVIA", f"🧠 **{question}**\n\n" + "\n".join(f"• {item}" for item in choices) + "\n\nReply using `!answer your-answer`.")
+    await ctx.send(embed=embed)
+
 
 @bot.command()
 async def answer(ctx, *, response=None):
-    await ctx.send("Thanks for answering! Use `!trivia` for another question.")
+    if not response:
+        return await send_galaxy_fun(ctx, "TRIVIA ANSWER", "Usage: `!answer your-answer`", GALAXY_FUN_ACCENT)
+    correct = trivia_sessions.pop(ctx.author.id, None)
+    if correct is None:
+        return await send_galaxy_fun(ctx, "TRIVIA ANSWER", "Start a round first with `!trivia`.", GALAXY_FUN_ACCENT)
+    if response.strip().lower() == correct:
+        await send_galaxy_fun(ctx, "TRIVIA RESULT", f"✅ **Correct, {ctx.author.mention}!** You got it!")
+    else:
+        await send_galaxy_fun(ctx, "TRIVIA RESULT", f"❌ Not quite! The correct answer was **{correct.title()}**.")
+
 
 @bot.command()
 async def guess(ctx):
-    number = random.randint(1, 10)
-    await ctx.send(f"🔢 Guess a number from 1–10 using `!guessnumber number`. (This round's answer is {number}.)")
+    guess_sessions[ctx.author.id] = random.randint(1, 10)
+    embed = galaxy_fun_embed(ctx, "NUMBER GUESS", "🔢 I'm thinking of a number from **1 to 10**.\n\nUse `!guessnumber number` to make your guess.\nYou have one shot!")
+    await ctx.send(embed=embed)
+
 
 @bot.command()
 async def guessnumber(ctx, number: int = None):
     if number is None:
-        return await ctx.send("Usage: `!guessnumber 5`")
-    await ctx.send("🎉 Correct!" if number == 7 else "Not this time! The lucky number was 7.")
+        return await send_galaxy_fun(ctx, "NUMBER GUESS", "Usage: `!guessnumber 5`", GALAXY_FUN_ACCENT)
+    answer_number = guess_sessions.pop(ctx.author.id, None)
+    if answer_number is None:
+        return await send_galaxy_fun(ctx, "NUMBER GUESS", "Start a round first with `!guess`.", GALAXY_FUN_ACCENT)
+    if number == answer_number:
+        await send_galaxy_fun(ctx, "NUMBER GUESS", f"🎉 **Correct!** The number was **{answer_number}**.")
+    else:
+        await send_galaxy_fun(ctx, "NUMBER GUESS", f"Not this time! The number was **{answer_number}**. Try another round!")
+
 
 @bot.command()
 async def wordle(ctx):
     word = random.choice(["GALAXY", "PLANET", "ROCKET", "TICKET"])
-    await ctx.send(f"🔤 Mini word challenge: guess a six-letter Galaxy-themed word! (For this demo, answer: **{word}**.)")
+    embed = galaxy_fun_embed(ctx, "MINI WORD CHALLENGE", f"🔤 Your Galaxy word is **{word}**!\n\nThis is a quick demo round. Try to remember the word, then challenge a friend to beat your speed.")
+    await ctx.send(embed=embed)
+
 
 @bot.command()
 async def afk(ctx, *, reason="AFK"):
@@ -1192,8 +1296,10 @@ async def afk(ctx, *, reason="AFK"):
 @bot.command()
 async def poll(ctx, *, question=None):
     if not question:
-        return await ctx.send("Usage: `!poll Should we host an event?`")
-    msg = await ctx.send(f"📊 **Poll:** {question}")
+        return await send_galaxy_fun(ctx, "GALAXY POLL", "Usage: `!poll Should we host an event?`", GALAXY_FUN_ACCENT)
+    embed = galaxy_fun_embed(ctx, "GALAXY COMMUNITY POLL", f"📊 **{question[:3500]}**\n\n👍  Yes\n👎  No")
+    embed.set_footer(text="GALAXY  •  CAST YOUR VOTE")
+    msg = await ctx.send(embed=embed)
     await msg.add_reaction("👍")
     await msg.add_reaction("👎")
 
@@ -1290,9 +1396,11 @@ async def missions(ctx):
 @bot.command()
 async def userinfo(ctx, member: discord.Member = None):
     member = member or ctx.author
-    embed = discord.Embed(title=f"User Info: {member}", color=discord.Color.blurple())
-    embed.add_field(name="User ID", value=member.id)
-    embed.add_field(name="Joined server", value=member.joined_at.strftime("%Y-%m-%d") if member.joined_at else "Unknown")
+    embed = galaxy_fun_embed(ctx, "GALAXY MEMBER PROFILE", f"**{member.mention}**\n{member}")
+    embed.add_field(name="🆔 USER ID", value=f"`{member.id}`", inline=False)
+    embed.add_field(name="📅 JOINED SERVER", value=member.joined_at.strftime("%B %d, %Y") if member.joined_at else "Unknown", inline=True)
+    embed.add_field(name="🪐 ACCOUNT CREATED", value=member.created_at.strftime("%B %d, %Y"), inline=True)
+    embed.add_field(name="🎭 TOP ROLE", value=member.top_role.mention if member.top_role else "None", inline=False)
     embed.set_thumbnail(url=member.display_avatar.url)
     await ctx.send(embed=embed)
 
@@ -1300,8 +1408,12 @@ async def userinfo(ctx, member: discord.Member = None):
 async def blackjack(ctx):
     player = random.randint(12, 21)
     dealer = random.randint(15, 22)
-    result = "You win!" if player <= 21 and (dealer > 21 or player > dealer) else ("It's a tie!" if player == dealer else "Dealer wins!")
-    await ctx.send(f"🃏 Practice blackjack (no bets): You: **{player}** | Dealer: **{dealer}**\n{result}")
+    result = "You win! 🏆" if player <= 21 and (dealer > 21 or player > dealer) else ("It's a tie! 🤝" if player == dealer else "Dealer wins! 🃏")
+    embed = galaxy_fun_embed(ctx, "GALAXY BLACKJACK", "🃏 **Practice round only. No bets, no coins, just fun.**")
+    embed.add_field(name="YOUR HAND", value=f"**{player}**", inline=True)
+    embed.add_field(name="DEALER", value=f"**{dealer}**", inline=True)
+    embed.add_field(name="ROUND RESULT", value=f"**{result}**", inline=False)
+    await ctx.send(embed=embed)
 
 @bot.command()
 async def shop(ctx):
