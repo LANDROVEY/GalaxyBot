@@ -1094,19 +1094,25 @@ async def send_galaxy_fun(ctx, title, description, color=None, image_url=None):
     return await ctx.send(embed=embed)
 
 async def get_anime_hug_gif():
-    """Get a direct, embeddable anime hug GIF URL."""
-    api_url = "https://api.waifu.pics/sfw/hug"
-    timeout = aiohttp.ClientTimeout(total=8)
+    """Fetch a fresh, direct SFW anime hug GIF URL from NekosBest."""
+    api_url = "https://nekos.best/api/v2/hug"
+    timeout = aiohttp.ClientTimeout(total=12)
+    headers = {"User-Agent": "GalaxyBot (https://galaxybot-xqhu.onrender.com)"}
+
     try:
-        async with aiohttp.ClientSession(timeout=timeout) as session:
+        async with aiohttp.ClientSession(timeout=timeout, headers=headers) as session:
             async with session.get(api_url) as response:
-                if response.status == 200:
-                    data = await response.json(content_type=None)
-                    gif_url = data.get("url")
-                    if isinstance(gif_url, str) and gif_url.startswith("https://"):
-                        return gif_url
-    except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
-        pass
+                if response.status != 200:
+                    return None
+                data = await response.json(content_type=None)
+                results = data.get("results", [])
+                if not results:
+                    return None
+                gif_url = results[0].get("url")
+                if isinstance(gif_url, str) and gif_url.startswith("https://") and gif_url.lower().endswith(".gif"):
+                    return gif_url
+    except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, TypeError):
+        return None
     return None
 
 trivia_sessions = {}
@@ -1138,7 +1144,7 @@ async def hug(ctx, member: discord.Member = None):
     if gif_url:
         embed.set_image(url=gif_url)
     else:
-        embed.description += "\n\n*The anime GIF service is unavailable right now. Try again in a moment!*"
+        embed.description += "\n\n*The anime GIF provider is temporarily unavailable. Please try `!hug` again in a moment!*"
     await ctx.send(embed=embed)
 
 
