@@ -5,7 +5,13 @@ import re
 import sqlite3
 import random
 import aiohttp
+import io
 from datetime import datetime, timezone
+
+try:
+    from PIL import Image, ImageDraw, ImageFont, ImageFilter
+except ImportError:
+    Image = ImageDraw = ImageFont = ImageFilter = None
 
 import discord
 from discord.ext import commands, tasks
@@ -1148,22 +1154,191 @@ async def hug(ctx, member: discord.Member = None):
     await ctx.send(embed=embed)
 
 
+
+def _ship_font(size, bold=False):
+    """Load a dependable Linux/Render font, with Pillow's default as fallback."""
+    candidates = (
+        ["/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+         "/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf"]
+        if bold else
+        ["/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+         "/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf"]
+    )
+    for font_path in candidates:
+        try:
+            return ImageFont.truetype(font_path, size)
+        except OSError:
+            continue
+    return ImageFont.load_default()
+
+
+def _fit_avatar(image_bytes, size):
+    """Crop an avatar to a square and give it rounded corners."""
+    avatar = Image.open(io.BytesIO(image_bytes)).convert("RGB")
+    side = min(avatar.size)
+    left = (avatar.width - side) // 2
+    top = (avatar.height - side) // 2
+    avatar = avatar.crop((left, top, left + side, top + side)).resize(
+        (size, size), Image.Resampling.LANCZOS
+    )
+    mask = Image.new("L", (size, size), 0)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, size - 1, size - 1), radius=42, fill=255)
+    result = Image.new("RGBA", (size, size), (255, 255, 255, 0))
+    result.paste(avatar, (0, 0), mask)
+    return result
+
+
+def make_ship_card(first_avatar, second_avatar, first_name, second_name, score):
+    """Create a unique shareable ship graphic using both real Discord avatars."""
+    if Image is None:
+        raise RuntimeError("Pillow is not installed. Add Pillow to requirements.txt.")
+
+    width, height = 1200, 675
+    # Soft pink-to-lilac gradient background.
+    base = Image.new("RGB", (width, height))
+    pixels = base.load()
+    for y in range(height):
+        for x in range(width):
+            t = (x / (width - 1) * 0.55) + (y / (height - 1) * 0.45)
+            pixels[x, y] = (
+                int(255 - 18 * t),
+                int(225 - 36 * t),
+                int(241 - 8 * t)
+            )
+    base = base.convert("RGBA")
+
+    # Soft decorative glow and star specks make each card feel less static.
+    glow = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    gd = ImageDraw.Draw(glow)
+    gd.ellipse((-130, -180, 430, 370), fill=(255, 255, 255, 85))
+    gd.ellipse((790, 350, 1370, 900), fill=(255, 150, 205, 55))
+    glow = glow.filter(ImageFilter.GaussianBlur(55))
+    base = Image.alpha_composite(base, glow)
+    draw = ImageDraw.Draw(base)
+    random.seed()  # Fresh decorative placement for each generated image.
+    for _ in range(75):
+        x, y = random.randint(25, width - 25), random.randint(25, height - 25)
+        r = random.choice([2, 3, 4])
+        draw.ellipse((x-r, y-r, x+r, y+r), fill=(255, 255, 255, random.randint(90, 210)))
+
+    # Heading.
+    title_font = _ship_font(43, True)
+    subtitle_font = _ship_font(21, False)
+    draw.text((width // 2, 42), "GALAXY  •  SHIP METER", font=title_font,
+              fill=(91, 57, 126), anchor="mt")
+    draw.text((width // 2, 99), "A little cosmic compatibility check", font=subtitle_font,
+              fill=(132, 91, 143), anchor="mt")
+
+    card_w, card_h, avatar_size = 350, 390, 300
+    card_y = 165
+    card_positions = [(105, card_y), (745, card_y)]
+    names = [first_name[:24], second_name[:24]]
+    avatars = [first_avatar, second_avatar]
+
+    for (card_x, y), avatar_bytes, name in zip(card_positions, avatars, names):
+        # Shadow, white frame, avatar, and name label.
+        shadow = Image.new("RGBA", (card_w + 50, card_h + 50), (0, 0, 0, 0))
+        sd = ImageDraw.Draw(shadow)
+        sd.rounded_rectangle((20, 24, card_w + 20, card_h + 24), radius=38,
+                             fill=(90, 45, 105, 65))
+        shadow = shadow.filter(ImageFilter.GaussianBlur(14))
+        base.alpha_composite(shadow, (card_x - 25, y - 15))
+        draw = ImageDraw.Draw(base)
+        draw.rounded_rectangle((card_x, y, card_x + card_w, y + card_h),
+                               radius=36, fill=(255, 255, 255, 245),
+                               outline=(255, 255, 255, 255), width=5)
+        avatar = _fit_avatar(avatar_bytes, avatar_size)
+        base.alpha_composite(avatar, (card_x + 25, y + 24))
+        draw = ImageDraw.Draw(base)
+        name_font = _ship_font(27, True)
+        # Shrink long display names so they stay inside the card.
+        while draw.textbbox((0, 0), name, font=name_font)[2] > card_w - 34 and name_font.size > 16:
+            name_font = _ship_font(name_font.size - 1, True)
+        draw.text((card_x + card_w // 2, y + 342), name, font=name_font,
+                  fill=(83, 55, 112), anchor="mm")
+
+    # Heart badge in the middle, layered over the two cards.
+    cx, cy = width // 2, 385
+    points = []
+    for i in range(240):
+        t = 2 * 3.141592653589793 * i / 240
+        hx = 16 * (pow(__import__("math").sin(t), 3))
+        hy = 13 * __import__("math").cos(t) - 5 * __import__("math").cos(2*t) - 2 * __import__("math").cos(3*t) - __import__("math").cos(4*t)
+        points.append((cx + hx * 6.2, cy - hy * 6.2))
+    draw = ImageDraw.Draw(base)
+    draw.polygon([(x + 7, y + 12) for x, y in points], fill=(125, 54, 103, 90))
+    draw.polygon(points, fill=(238, 75, 133, 255), outline=(255, 255, 255, 255))
+    draw.line(points + [points[0]], fill=(255, 255, 255, 255), width=8, joint="curve")
+    percent_font = _ship_font(62, True)
+    draw.text((cx, cy - 5), f"{score}%", font=percent_font,
+              fill=(255, 255, 255), anchor="mm", stroke_width=1,
+              stroke_fill=(220, 65, 125))
+
+    # Footer.
+    draw.text((width // 2, 625), "GALAXY  ✦  MADE FOR FUN", font=_ship_font(18, True),
+              fill=(128, 87, 145), anchor="mm")
+    output = io.BytesIO()
+    base.convert("RGB").save(output, format="PNG", optimize=True)
+    output.seek(0)
+    return output
+
+
 @bot.command()
 async def ship(ctx, first: discord.Member = None, second: discord.Member = None):
-    first = first or ctx.author
-    if second is None:
+    # !ship @user = mentioned user on the left, command author on the right.
+    # !ship @user1 @user2 = exactly those two users.
+    # !ship alone = author paired with a random eligible member.
+    if first is None and second is None:
+        first = ctx.author
         possible = [m for m in ctx.guild.members if not m.bot and m.id != first.id]
         if not possible:
-            return await send_galaxy_fun(ctx, "SHIP METER", "There isn't another eligible member to pair with yet.", GALAXY_FUN_ACCENT)
+            return await send_galaxy_fun(ctx, "SHIP METER",
+                "There isn't another eligible member to pair with yet.", GALAXY_FUN_ACCENT)
         second = random.choice(possible)
+    elif first is not None and second is None:
+        second = ctx.author
+    elif first is None and second is not None:
+        first = ctx.author
+
     if first.id == second.id:
-        return await send_galaxy_fun(ctx, "SHIP METER", "Pick two different people for the ship meter! 💫", GALAXY_FUN_ACCENT)
+        return await send_galaxy_fun(ctx, "SHIP METER",
+            "Pick two different people for the ship meter! 💫", GALAXY_FUN_ACCENT)
+
     score = random.randint(0, 100)
-    bar = "💗" * (score // 10) + "🖤" * (10 - score // 10)
-    verdict = "Cosmic soulmates ✨" if score >= 90 else "A strong duo 💞" if score >= 70 else "Could be a fun team 🌟" if score >= 40 else "The stars are undecided 🌙"
-    embed = galaxy_fun_embed(ctx, "GALAXY SHIP METER", f"**{first.display_name}**  ×  **{second.display_name}**\n\n{bar}\n**Compatibility: {score}%**\n*{verdict}*")
+    verdict = (
+        "Cosmic soulmates ✨" if score >= 90 else
+        "A strong duo 💞" if score >= 70 else
+        "Could be a fun team 🌟" if score >= 40 else
+        "The stars are undecided 🌙"
+    )
+    embed = galaxy_fun_embed(
+        ctx, "GALAXY SHIP METER",
+        f"💞 **{first.display_name}**  ×  **{second.display_name}**\n"
+        f"**Compatibility: {score}%**\n*{verdict}*"
+    )
     embed.add_field(name="PAIRING", value=f"{first.mention}  +  {second.mention}", inline=False)
-    await ctx.send(embed=embed)
+
+    try:
+        first_bytes, second_bytes = await asyncio.gather(
+            first.display_avatar.replace(size=256, format="png").read(),
+            second.display_avatar.replace(size=256, format="png").read()
+        )
+        image_buffer = await asyncio.to_thread(
+            make_ship_card, first_bytes, second_bytes,
+            first.display_name, second.display_name, score
+        )
+        image_file = discord.File(image_buffer, filename="galaxy_ship.png")
+        embed.set_image(url="attachment://galaxy_ship.png")
+        await ctx.send(embed=embed, file=image_file)
+    except Exception as exc:
+        print(f"[SHIP IMAGE ERROR] {type(exc).__name__}: {exc}")
+        await send_galaxy_fun(
+            ctx, "GALAXY SHIP METER",
+            f"💞 **{first.display_name}** × **{second.display_name}**\n"
+            f"**Compatibility: {score}%**\n*{verdict}*\n\n"
+            "The ship picture couldn't be generated. Check that Pillow is installed in Render.",
+            GALAXY_FUN_ACCENT
+        )
 
 
 @bot.command(name="8ball")
