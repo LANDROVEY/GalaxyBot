@@ -4,6 +4,7 @@ import threading
 import re
 import sqlite3
 import random
+import aiohttp
 from datetime import datetime, timezone
 
 import discord
@@ -1092,11 +1093,21 @@ async def send_galaxy_fun(ctx, title, description, color=None, image_url=None):
         embed.set_image(url=image_url)
     return await ctx.send(embed=embed)
 
-ANIME_HUG_GIFS = [
-    "https://media1.tenor.com/m/AO-1yttBeH8AAAAd/anime-hug.gif",
-    "https://media1.tenor.com/m/OtpMmSl9LdwAAAAd/hugs-anime-hug.gif",
-    "https://media1.tenor.com/m/02WIuRmBPtMAAAAd/anime-hug.gif",
-]
+async def get_anime_hug_gif():
+    """Get a direct, embeddable anime hug GIF URL."""
+    api_url = "https://api.waifu.pics/sfw/hug"
+    timeout = aiohttp.ClientTimeout(total=8)
+    try:
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            async with session.get(api_url) as response:
+                if response.status == 200:
+                    data = await response.json(content_type=None)
+                    gif_url = data.get("url")
+                    if isinstance(gif_url, str) and gif_url.startswith("https://"):
+                        return gif_url
+    except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
+        pass
+    return None
 
 trivia_sessions = {}
 guess_sessions = {}
@@ -1123,7 +1134,11 @@ async def hug(ctx, member: discord.Member = None):
         embed = galaxy_fun_embed(ctx, "HUG COMMAND", "Give someone a friendly anime hug!\n\n**Usage:** `!hug @user`", GALAXY_FUN_ACCENT)
         return await ctx.send(embed=embed)
     embed = galaxy_fun_embed(ctx, "ANIME HUG", f"🤗 **{ctx.author.mention}** sends a warm hug to **{member.mention}**!")
-    embed.set_image(url=random.choice(ANIME_HUG_GIFS))
+    gif_url = await get_anime_hug_gif()
+    if gif_url:
+        embed.set_image(url=gif_url)
+    else:
+        embed.description += "\n\n*The anime GIF service is unavailable right now. Try again in a moment!*"
     await ctx.send(embed=embed)
 
 
